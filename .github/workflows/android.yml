@@ -1,0 +1,43 @@
+name: Build Android launcher APK
+on: 
+  workflow_dispatch:
+  push:
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build Android APK using installed SDK
+        shell: bash
+        run: |
+          set -euxo pipefail
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          PLATFORM="$SDK/platforms/android-35/android.jar"
+          BT=$(find "$SDK/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)
+          if [ ! -f "$PLATFORM" ]; then sdkmanager 'platforms;android-35'; fi
+          mkdir -p build/classes build/dex
+          "$BT/aapt2" compile --dir android/src/main/res -o build/res.zip
+          "$BT/aapt2" link -I "$PLATFORM" --manifest android/src/main/AndroidManifest.xml -o build/base.apk build/res.zip
+          javac -source 8 -target 8 -cp "$PLATFORM" -d build/classes android/src/main/java/in/shreestudy/app/MainActivity.java
+          "$BT/d8" --lib "$PLATFORM" --min-api 23 --output build/dex build/classes/in/shreestudy/app/MainActivity.class
+          cp build/base.apk build/unsigned.apk
+          (cd build/dex && zip -q ../unsigned.apk classes.dex)
+          "$BT/zipalign" -f 4 build/unsigned.apk build/aligned.apk
+          keytool -genkeypair -keystore build/test-signing.jks -storepass android -keypass android -alias test -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Shree Study Test"
+          "$BT/apksigner" sign --ks build/test-signing.jks --ks-pass pass:android --key-pass pass:android --out Shree-Study-Launcher.apk build/aligned.apk
+          "$BT/apksigner" verify --verbose Shree-Study-Launcher.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shree-Study-Launcher-APK
+          path: Shree-Study-Launcher.apk
+          retention-days: 30
